@@ -98,6 +98,10 @@ def tier_for_volume(volume_usd: float, ladder: dict) -> dict:
 def plan_upgrades(agents: list[dict], volumes: dict[str, float], ladder: dict) -> list[dict]:
     plans = []
     for a in agents:
+        # agent/list also returns our own account (level 0) and the KOLs of our sub-agencies (level 2+,
+        # e.g. a partner agency): their rates belong to that agency and WEEX caps them at its rate.
+        if int(a.get("agent_level") or 0) != 1:
+            continue
         uid = str(a.get("agent_user_id"))
         vol = volumes.get(uid, 0.0)
         tier = tier_for_volume(vol, ladder)
@@ -110,13 +114,13 @@ def plan_upgrades(agents: list[dict], volumes: dict[str, float], ladder: dict) -
     return plans
 
 
-def update_payload(rec: dict, new_rate: float) -> dict:
+def update_payload(rec: dict, new_rate: float, spot: float = SPOT_RATE) -> dict:
     """Body for agent/update, same shape the portal form sends (captured 2026-11-17); futures rate replaced,
-    spot set to SPOT_RATE."""
+    spot set to `spot` (SPOT_RATE unless the upline pays less)."""
     body = {camel: float(rec.get(snake) or 0) for camel, snake in _RATE_FIELDS.items()}
     body.update({
         "rebateRate": new_rate,
-        "spotRebateRate": SPOT_RATE,
+        "spotRebateRate": spot,
         "agentUserId": int(rec["agent_user_id"]),
         "account": rec.get("account") or "",
         "agentName": (rec.get("agent_name") or "").strip(),
@@ -130,7 +134,7 @@ def update_payload(rec: dict, new_rate: float) -> dict:
     return body
 
 
-async def apply_upgrade(agent_uid: str, expected_old: float, new_rate: float) -> None:
+async def apply_upgrade(agent_uid: str, expected_old: float, new_rate: float, spot: float = SPOT_RATE) -> None:
     """Write the new futures rate. Re-reads the record first; refuses if it changed meanwhile."""
     recs = [r for r in await list_agents(agent_uid) if str(r.get("agent_user_id")) == agent_uid]
     if not recs:
@@ -139,7 +143,7 @@ async def apply_upgrade(agent_uid: str, expected_old: float, new_rate: float) ->
     cur = float(rec.get("rebate_rate") or 0)
     if abs(cur - expected_old) > 1e-9:
         raise RuntimeError(f"Tỷ lệ hiện tại đã đổi ({cur} ≠ {expected_old}), bỏ qua")
-    body = await _request("POST", "/agent/update", json=update_payload(rec, new_rate))
+    body = await _request("POST", "/agent/update", json=update_payload(rec, new_rate, spot))
     if not body.get("success"):
         raise RuntimeError(body.get("message") or body.get("msg") or "WEEX từ chối cập nhật")
 
@@ -334,10 +338,45 @@ BIG_KOL_MIN_VOLUME_M = 20  # ≥ this stated monthly volume → straight onto ou
 CHANNEL_KEY = "weex_aff_channel_code"
 
 
-def add_payload(uid: str, username: str | None, rate: float, channel: str) -> dict:
+class UplineCapError(RuntimeError):
+    """The UID sits under another affiliate whose own rate is below the one we want to set."""
+
+
+async def upline_cap(uid: str) -> dict | None:
+    """The affiliate right above `uid` when that is NOT our own account, i.e. the UID already sits in a
+    sub-agency's tree (2026-11-30: our account → three agency levels → the KOL). WEEX refuses any
+    rate above that affiliate's own ("请输入小于等于自身的分佣比例"). Returns {name, uid, rate, spot, path},
+    or None when the UID is ours to set (new, straight under our account, or the lookup failed)."""
+    try:
+        row = await lookup_uid(uid)
+    except WeexAuthError:
+        raise
+    except Exception as e:
+        logger.warning("[WeexOnboard] upline lookup for UID %s failed: %s", uid, e)
+        return None
+    up = [a for a in (row or {}).get("superior_agent_tree") or [] if str(a.get("agentUserId")) != uid]
+    if len(up) < 2:  # nothing between our account (the tree's root) and the UID
+        return None
+    parent = str(up[-1].get("agentUserId"))
+    recs = [r for r in await list_agents(parent) if str(r.get("agent_user_id")) == parent]
+    if not recs:
+        return None
+    return {"name": up[-1].get("agentName") or parent, "uid": parent,
+            "rate": float(recs[0].get("rebate_rate") or 0), "spot": float(recs[0].get("spot_rebate_rate") or 0),
+            "path": " → ".join(str(a.get("agentName") or a.get("agentUserId")) for a in up)}
+
+
+def upline_cap_text(uid: str, rate: float, cap: dict) -> str:
+    return (f"UID {uid} đang nằm dưới **{cap['name']}** ({cap['path']} → UID này). {cap['name']} chỉ được "
+            f"{cap['rate']:.0%} futures, nên WEEX không cho đặt {rate:.0%}.\n"
+            f"Muốn KOL hưởng {rate:.0%}: KOL mở tài khoản WEEX mới qua link của mình rồi gửi UID mới, "
+            f"hoặc nhờ {cap['name']} nâng tỷ lệ của họ trước.")
+
+
+def add_payload(uid: str, username: str | None, rate: float, channel: str, spot: float = SPOT_RATE) -> dict:
     """Body for agent/add: same shape as the edit form, no id; futures = tier rate, spot = SPOT_RATE."""
     body = {camel: 0.0 for camel in _RATE_FIELDS}
-    body.update({"rebateRate": rate, "spotRebateRate": SPOT_RATE, "agentUserId": int(uid),
+    body.update({"rebateRate": rate, "spotRebateRate": spot, "agentUserId": int(uid),
                  "account": portal_account(username, uid), "agentName": portal_name(username, uid),
                  "channelCode": channel, "relBdAccountId": "0", "agentType": 1, "agentLevel": 1,
                  "rebateNotice": False})
@@ -361,18 +400,23 @@ def portal_name(username: str | None, uid: str) -> str:
 
 
 async def create_or_raise(uid: str, username: str | None, rate: float, with_creds: bool = False):
-    """Put UID on our line at `rate`: add if new, raise if already ours at a lower rate. Returns a result line."""
+    """Put UID on our line at `rate`: add if new, raise if already ours at a lower rate. Returns a result line.
+    Raises UplineCapError (nothing written) when the UID sits under an affiliate paid less than `rate`."""
     existing = [r for r in await list_agents(uid) if str(r.get("agent_user_id")) == uid]
+    cur = float(existing[0].get("rebate_rate") or 0) if existing else 0.0
+    if existing and cur >= rate - 1e-9:
+        msg = f"UID {uid} đã ở line CSS với {cur:.0%}, giữ nguyên"
+        return (msg, None) if with_creds else msg
+    cap = await upline_cap(uid)
+    if cap and rate > cap["rate"] + 1e-9:
+        raise UplineCapError(upline_cap_text(uid, rate, cap))
+    spot = min(SPOT_RATE, cap["spot"]) if cap else SPOT_RATE  # spot is capped by the upline too
     if existing:
-        cur = float(existing[0].get("rebate_rate") or 0)
-        if cur >= rate - 1e-9:
-            msg = f"UID {uid} đã ở line CSS với {cur:.0%}, giữ nguyên"
-        else:
-            await apply_upgrade(uid, cur, rate)
-            msg = f"UID {uid} nâng {cur:.0%} → {rate:.0%}"
+        await apply_upgrade(uid, cur, rate, spot)
+        msg = f"UID {uid} nâng {cur:.0%} → {rate:.0%}"
         return (msg, None) if with_creds else msg
     channel = await db.get_setting(CHANNEL_KEY, "CSS2026") or "CSS2026"
-    body = await _request("POST", "/agent/add", json=add_payload(uid, username, rate, channel))
+    body = await _request("POST", "/agent/add", json=add_payload(uid, username, rate, channel, spot))
     if not body.get("success"):
         raise RuntimeError(body.get("message") or body.get("msg") or "WEEX từ chối tạo sub-affiliate")
     data = body.get("data") or {}
@@ -452,6 +496,11 @@ async def onboard_uid(account_id: int, user_id: int, uid: str) -> str | None:
 
         tier = propose_tier(ladder, deal_pct, vol_m)
         rate = _rate(tier)
+        cap = await upline_cap(uid)
+        if cap and rate > cap["rate"] + 1e-9:  # a ✅ card would only fail on WEEX: say why instead
+            await command_bot.send_admin_text(
+                f"⛔ **UID thuộc tuyến khác — chưa gắn hoa hồng được** — {who}\n{upline_cap_text(uid, rate, cap)}")
+            return "other_line"
         upgrade_id = await queue_onboard_approval(uid, prof.get("username") or "", rate, tier["tier"],
                                                   account_id, user_id)
         if upgrade_id is None:

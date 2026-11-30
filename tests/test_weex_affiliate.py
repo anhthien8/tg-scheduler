@@ -34,6 +34,13 @@ def test_plan_upgrades_only_raises_never_lowers():
     assert "4" not in plans            # already at tier 2 rate
 
 
+def test_plan_upgrades_only_touches_our_direct_sub_affiliates():
+    own, sub_kol = _agent(9811555540, 0.5, "CSS"), _agent(7000000001, 0, "Sub KOL")
+    own["agent_level"], sub_kol["agent_level"] = 0, 4  # our account / a KOL of a sub-agency
+    plans = wx.plan_upgrades([own, sub_kol, _agent(5, 0)], {"9811555540": 90e6, "7000000001": 30e6, "5": 0}, LADDER)
+    assert [p["agent_uid"] for p in plans] == ["5"]
+
+
 def test_update_payload_replaces_only_futures_rate():
     body = wx.update_payload(_agent(8916360467, 0.6, "lexakrm"), 0.65)
     assert body["rebateRate"] == 0.65
@@ -121,9 +128,11 @@ async def test_reject(fake_portal):
 
 @pytest.fixture
 async def onboard_env(monkeypatch):
-    st = {"agents": [], "added": [], "updated": [], "admin": [], "profile": {}, "exchange": "WEEX"}
+    st = {"agents": [], "added": [], "updated": [], "admin": [], "profile": {}, "exchange": "WEEX", "users": []}
 
     async def fake_request(method, path, *, params=None, json=None):
+        if path == "/fuser/list":
+            return {"code": 0, "data": [u for u in st["users"] if str(u["user_id"]) == params["userId"]]}
         if path == "/agent/list":
             recs = [a for a in st["agents"] if not params.get("agentUserId")
                     or str(a["agent_user_id"]) == params["agentUserId"]]
@@ -327,6 +336,41 @@ async def test_off_ladder_deal_proposes_highest_tier_below(onboard_env):
     await wx.onboard_uid(3, 9, "123")
     card = onboard_env["cards"][0]["text"]
     assert "ngoài bảng bậc" in card and "80%" in card and onboard_env["added"] == []
+
+
+def _under_sub_agency(st, parent_rate=0.0, parent_spot=0.0):
+    """2026-11-30: a level-4 agent of a sub-agency (Agency C), not one of our own KOLs."""
+    kol, parent = _agent(7000000001, 0, "Sub KOL"), _agent(7000000004, parent_rate, "Agency C")
+    kol["agent_level"], parent["agent_level"], parent["spot_rebate_rate"] = 4, 3, str(parent_spot)
+    st["agents"] = [kol, parent]
+    st["users"] = [{"user_id": 7000000001, "superior_agent_tree": [
+        {"agentName": "CSS", "agentUserId": 9811555540}, {"agentName": "Agency A", "agentUserId": 7000000002},
+        {"agentName": "Agency B", "agentUserId": 7000000003}, {"agentName": "Agency C", "agentUserId": 7000000004},
+        {"agentName": "Sub KOL", "agentUserId": 7000000001}]}]
+
+
+async def test_uid_under_a_lower_paid_upline_gets_an_explanation_not_a_card(onboard_env):
+    _under_sub_agency(onboard_env)
+    assert await wx.onboard_uid(3, 1000001, "7000000001") == "other_line"
+    assert onboard_env["cards"] == [] and onboard_env["updated"] == [] and onboard_env["added"] == []
+    text = onboard_env["admin"][0]
+    assert "Agency C" in text and "0% futures" in text and "CSS → Agency A → Agency B → Agency C" in text
+    assert "tài khoản WEEX mới qua link của mình" in text
+
+
+async def test_approve_never_posts_above_the_upline_rate(onboard_env):
+    upgrade_id = await wx.queue_onboard_approval("7000000001", "", 0.55, 1, 3, 1000001)
+    _under_sub_agency(onboard_env)
+    msg = await wx.approve(upgrade_id)
+    assert msg.startswith("❌") and "Agency C" in msg and "请输入" not in msg
+    assert onboard_env["updated"] == [] and (await wx.get_upgrade(upgrade_id))["status"] == "failed"
+
+
+async def test_upline_that_pays_enough_is_raised_with_spot_capped(onboard_env):
+    _under_sub_agency(onboard_env, parent_rate=0.7, parent_spot=0.45)
+    res = await wx.create_or_raise("7000000001", None, 0.55)
+    body = onboard_env["updated"][0]
+    assert "nâng 0% → 55%" in res and body["rebateRate"] == 0.55 and body["spotRebateRate"] == 0.45
 
 
 def test_portal_names_follow_weex_form_rules():
