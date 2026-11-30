@@ -323,6 +323,21 @@ Terminal: `declined` (KOL từ chối / AI trả `[STOP]`), `dormant`.
 - **Guard số lạ**: reply AI có % / $ / USDT ngoài thang hoặc cụm cấm (B-book) → thay bằng câu an toàn, chat chuyển needs_human, thông báo nick chính + Forum Inbox. Kiểm tra tay: `POST /api/ai-followup/offer-ladder/check {"text": ...}`.
 - AI chỉ dự đoán bậc khi KOL đã nói volume (`volume_claimed`).
 
+#### KOL bán gói quảng cáo (media seller)
+
+KOL media là người chào bán bài đăng, AMA, X Space, hoặc gửi bảng giá hay ảnh số liệu kênh.
+
+- **Chat WEEX:** AI không trả giá theo bài và không từ chối. AI mời KOL thử **30 ngày** theo bước 1 của thang **MARKETING FEE & UPFRONT LADDER** trong knowledge base. Tin mời gồm 3–4 dòng ngắn:
+  - một câu đồng cảm thật, ví dụ làm kênh mà chỉ sống bằng hoa hồng thì khó;
+  - sàn có ngân sách marketing hàng tháng, xét theo số thật từ link của KOL (đăng ký, volume), không trả theo bài, không xét ảnh lượt xem;
+  - KOL mở WEEX qua link của mình và đăng về WEEX cùng các campaign (airdrop, sự kiện trading, campaign riêng cho kênh, bên mình gửi nội dung) trong 30 ngày;
+  - một câu hỏi có/không để chốt.
+- **Số tiền:** tin đầu không nêu. KOL hỏi thì AI trả đúng số và điều kiện trong knowledge base: tối đa $200/tháng, không cam kết, mở khi 30 ngày đầu đạt 2M volume, sau đó mỗi tháng đăng 10 bài về campaign WEEX.
+- **KOL đồng ý:** AI gửi link đăng ký và lead sang **Đồng ý deal**, đi tiếp phễu như KOL thường.
+- **KOL đòi tiền trước khi có số:** AI theo bước 2 của thang rồi chuyển cho bạn.
+- **Lead cũ đang ở bước 📣 Media:** nếu bạn bật lại AI, AI mời thử 30 ngày (nếu chưa mời). KOL đồng ý thì lead tự sang Đồng ý deal.
+- **Chat sàn khác (Bitbase, BloFin…):** không có ngân sách marketing, nên AI vẫn từ chối lịch sự một lần, lead sang bước 📣 Media và AI im.
+
 **Nguồn:** `routes/ai_followup.py`, `kol_offer.py`, `dm_reply_tracker.py` (render_kol_step_prompt, apply_kol_step_tags, process_step_reminders), `database.py` (set_kol_step, migrate_kol_steps_v1), `static/js/ai_followup.js`.
 
 #### Guard AI — drip, nudge và self-learning (v3.10.1)
@@ -389,7 +404,7 @@ AI "tắt" với một lead nghĩa là AI ngừng tự trả lời người đó
 | KOL đòi gọi điện / họp / hợp đồng, đòi upfront sau khi đã gửi (hoặc từ chối gửi) video 3 tháng, hỏi pháp lý / tranh chấp thanh toán, hoặc sẵn sàng onboard | AI tự thêm cờ bàn giao vào câu trả lời |
 | KOL hỏi "bạn là bot/AI à?" | AI né nhẹ một câu rồi chuyển cho bạn |
 | KOL từ chối hẳn ("no thanks", "không cần"…) | AI gửi đúng 1 lời cảm ơn kèm lời mời, lead chuyển sang **Từ chối** |
-| KOL là người bán dịch vụ quảng cáo (media seller) | AI từ chối lịch sự một lần rồi im |
+| KOL là người bán dịch vụ quảng cáo (media seller), ở chat **sàn khác WEEX** | AI từ chối lịch sự một lần rồi im. Ở chat WEEX AI không dừng mà mời KOL thử 30 ngày (xem *KOL bán gói quảng cáo*) |
 
 **3. Bộ chặn an toàn chặn câu trả lời của AI**
 

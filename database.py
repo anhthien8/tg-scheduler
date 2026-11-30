@@ -8260,7 +8260,7 @@ def kol_missing_items_for_kol(missing: list[str]) -> list[str]:
 # sells: "BloFin Negotiator" -> BloFin. Only names are matched (agent first, then
 # the account), never descriptions, which mention competitors.
 EXCHANGE_NAMES = ("WEEX", "BloFin", "Bitget", "Bybit", "OKX", "Binance", "MEXC", "BingX", "KuCoin",
-                  "Gate", "HTX", "Bitunix", "LBank", "Toobit", "Phemex", "CoinEx", "BitMart", "PU Prime")
+                  "Gate", "HTX", "Bitunix", "LBank", "Toobit", "Phemex", "CoinEx", "BitMart", "PU Prime", "Bitbase")
 DEFAULT_EXCHANGE = "WEEX"
 _EXCHANGE_RE = re.compile(
     r"(?<![a-z0-9])(" + "|".join(n.replace(" ", r"\s*") for n in EXCHANGE_NAMES) + ")", re.IGNORECASE)
@@ -8353,6 +8353,8 @@ async def set_kol_step(
       * admin (actor starting with 'admin') may set any step, forward or back;
       * automation (AI / regex / cron) may advance at most ONE step, or move the
         lead to a terminal step (declined / dormant); anything else is rejected.
+        One exit from a terminal step: a media seller who takes the marketing-fee
+        pilot goes media → deal_agreed.
     Returns {"changed", "from", "to", "error"?}.
     """
     target = normalize_kol_step(new_step)
@@ -8374,6 +8376,8 @@ async def set_kol_step(
     if not is_admin:
         if target in KOL_STEP_TERMINAL:
             pass  # automation may close a lead out
+        elif current == "media" and target == "deal_agreed":
+            pass
         elif current in KOL_STEP_TERMINAL:
             return {"changed": False, "from": current, "to": target, "error": "terminal_requires_admin"}
         elif kol_step_rank(target) != kol_step_rank(current) + 1:

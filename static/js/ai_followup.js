@@ -30,14 +30,19 @@ const AIFollowUp = {
   STEPS: ['prospect', 'deal_agreed', 'uid_received', 'link_confirmed', 'first_post', 'active'],
   STEP_META: {
     prospect:       { label: 'Chưa chốt',     emoji: '⚪', color: 'var(--text3)' },
-    deal_agreed:    { label: 'Đồng ý deal',   emoji: '🤝', color: 'var(--accent)' },
-    uid_received:   { label: 'Nhận UID',      emoji: '🆔', color: 'var(--accent)' },
-    link_confirmed: { label: 'Đã gắn link',   emoji: '🔗', color: 'var(--green)' },
-    first_post:     { label: 'Bài đầu tiên',  emoji: '📝', color: 'var(--green)' },
-    active:         { label: 'Hoạt động',     emoji: '🟢', color: 'var(--green)' },
+    deal_agreed:    { label: 'Đồng ý deal',   emoji: '🤝', color: 'var(--accent)',
+                      tip: 'KOL đã OK offer. AI tự chuyển khi KOL đồng ý; KOL gửi UID cũng tính là đồng ý. Tiếp theo: xin UID WEEX.' },
+    uid_received:   { label: 'Nhận UID',      emoji: '🆔', color: 'var(--accent)',
+                      tip: 'Đã có UID tài khoản WEEX KOL mở qua link của mình. Tiếp theo: team gắn vipCode và link affiliate.' },
+    link_confirmed: { label: 'Đã gắn link',   emoji: '🔗', color: 'var(--green)',
+                      tip: 'Team đã gắn link affiliate hoặc gửi login portal. Tiếp theo: KOL chọn campaign và gửi link bài đầu; AI tự hỏi.' },
+    first_post:     { label: 'Bài đầu tiên',  emoji: '📝', color: 'var(--green)',
+                      tip: 'KOL đã đăng bài/video đầu về WEEX có link giới thiệu và gửi link bài cho mình. Chuyển tay thì điền link ở Hồ sơ. Tiếp theo: team kiểm volume.' },
+    active:         { label: 'Hoạt động',     emoji: '🟢', color: 'var(--green)',
+                      tip: 'Team đã thấy volume hợp lệ kỳ đầu từ user KOL mang về. Từ đây là chăm sóc: hỏi thăm, xem số hàng tháng.' },
     declined:       { label: 'Từ chối',       emoji: '⛔', color: 'var(--red)' },
     dormant:        { label: 'Ngủ đông',      emoji: '💤', color: 'var(--text3)' },
-    media:          { label: 'Media',         emoji: '📣', color: 'var(--text3)', tip: 'Bên bán gói quảng cáo (AMA, Space, post). AI đã từ chối lịch sự: chỉ làm với KOL trade futures/CFD/stocks/vàng, trả theo hiệu suất.' }
+    media:          { label: 'Media',         emoji: '📣', color: 'var(--text3)', tip: 'Bên bán gói quảng cáo (AMA, Space, post). Chat WEEX: AI mời thử 30 ngày, có số thật từ link thì mở phí marketing hàng tháng. Sàn khác: AI từ chối lịch sự.' }
   },
   MISSING_LABELS: {
     deal_agreement: 'KOL đồng ý thang', weex_uid: 'WEEX UID', vip_code: 'vipCode (ops)',
@@ -1419,9 +1424,9 @@ const AIFollowUp = {
       const done = rank >= n;
       const here = rank === n;
       const m = this.STEP_META[s];
-      return `<div style="flex:1;text-align:center;min-width:70px">
+      return `<div style="flex:1;text-align:center;min-width:0">
         <div style="height:6px;border-radius:3px;background:${done ? 'var(--green)' : 'var(--border)'};${here ? 'box-shadow:0 0 0 2px var(--accent)' : ''}"></div>
-        <div style="font-size:10px;margin-top:4px;color:${done ? 'var(--text)' : 'var(--text2)'};font-weight:${here ? 700 : 400}">${n}. ${m.emoji} ${esc(m.label)}</div>
+        <div style="font-size:10px;margin-top:4px;color:${done ? 'var(--text)' : 'var(--text2)'};font-weight:${here ? 700 : 400}">${n}. ${m.emoji} ${esc(m.label)} <span class="info-i" tabindex="0" data-tip="${esc(m.tip)}">i</span></div>
       </div>`;
     }).join('<div style="width:4px"></div>');
     const missing = (st.missing_labels && st.missing_labels.length) ? st.missing_labels : (st.missing_items || []).map(k => this.MISSING_LABELS[k] || k);
@@ -1446,7 +1451,7 @@ const AIFollowUp = {
           <div style="font-size:12px;font-weight:700;color:var(--accent-text)">🪜 BƯỚC ${Math.max(rank, 0)}/5 — ${this.stepLabel(cur)}${terminal}</div>
           <div style="font-size:11px;color:var(--text2)">v${st.offer_version || 1}${rem}</div>
         </div>
-        <div style="display:flex;align-items:flex-start;gap:0;margin-bottom:8px">${bar}</div>
+        <div class="aifu-stepbar" style="display:flex;align-items:flex-start;gap:0;margin-bottom:8px">${bar}</div>
         <div style="font-size:12px;line-height:1.5">
           <div><b>Còn thiếu:</b> ${missing.length ? missing.map(esc).join(', ') : '<span style="color:var(--green)">không — sẵn sàng sang bước tiếp</span>'}</div>
           ${haveTxt ? `<div style="color:var(--text2)"><b>Đã có:</b> ${haveTxt}</div>` : ''}

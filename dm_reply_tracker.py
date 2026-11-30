@@ -811,7 +811,9 @@ async def render_kol_step_prompt(account_id: int, user_id: int, profile: dict | 
                      + ", ".join(ops_missing))
     if not missing and step in ("active", "declined", "dormant", "media"):
         lines.append("NOTHING MISSING.")
-    lines.append("GUIDANCE: " + _exch(_STEP_GUIDANCE.get(step, "")))
+    media_pilot = kol_offer.uses_ladder(ex)  # only WEEX has a marketing-fee pilot
+    guidance = _MEDIA_PILOT_GUIDANCE if step == "media" and media_pilot else _STEP_GUIDANCE.get(step, "")
+    lines.append("GUIDANCE: " + _exch(guidance))
     try:  # the ladder is WEEX's: never predict a WEEX tier for a BloFin / Bitget KOL
         pred = (kol_offer.predicted_tier(await kol_offer.get_ladder(), kol_offer.stated_volume(profile))
                 if kol_offer.uses_ladder(ex) and not region else None)  # region leads have no tiers
@@ -833,8 +835,8 @@ async def render_kol_step_prompt(account_id: int, user_id: int, profile: dict | 
                  "IF THEY EXPLICITLY ASK YOU TO STOP: no benefit, just thank them and say they can message here anytime they need support. "
                  "In both cases append [STOP] on its own line (halts automatic follow-ups); never say you will stop writing. "
                  "All [TAGS] are invisible to the KOL.")
-    if step == "prospect":
-        lines.append(MEDIA_SELLER_RULE)
+    if step == "prospect" or (step == "media" and media_pilot):
+        lines.append(MEDIA_PILOT_RULE if media_pilot else MEDIA_SELLER_RULE)
     return "\n".join(lines)
 
 
@@ -845,6 +847,36 @@ MEDIA_SELLER_RULE = (
     "and gold, and we pay on trading performance (volume, active traders), not per post or AMA; so we can't take media "
     "packages without performance data. Invite them to share past exchange campaign results (sign-ups, deposits, volume) "
     "if they have them. Append [MEDIA] on its own line."
+)
+
+# Owner, 2026-11-25: on WEEX a media seller is no longer turned away. They get the knowledge
+# base's marketing-fee pilot at once: 30 days of posts through their own referral link, and the
+# monthly fee opens only on real numbers from that link. Other exchanges keep MEDIA_SELLER_RULE.
+MEDIA_PILOT_RULE = (
+    "IF THE CONTACT IS A MEDIA / MARKETING SELLER rather than a trader-KOL (they pitch paid posts, AMAs, X Spaces, "
+    "Binance Live, \"partnership\" packages, a KOL network, or send a price list or screenshots of their channel stats): "
+    "never negotiate their prices and never agree to pay per post or AMA. Treat it as an upfront request and go "
+    "straight to step 1 of the knowledge base MARKETING FEE & UPFRONT LADDER, told the way a BD who gets their side "
+    "would tell it. Reply in their language, 3-4 short lines, no list: "
+    "(1) one honest line on their side (e.g. running a channel on commission alone is hard in this market); "
+    "no praise of their stats; "
+    "(2) WEEX does have a monthly marketing budget for partner channels, but it is decided on real numbers from "
+    "their own referral link (sign-ups, trading volume), not per post and not on view screenshots; "
+    "(3) the way in: open WEEX through our link and post about WEEX and its campaigns (airdrops, trading events, an "
+    "exclusive campaign for their channel; we send the content) for 30 days. Those 30 days are what shows the exchange "
+    "they want a long-term partnership, and once the numbers are there the monthly marketing fee opens for their channel; "
+    "(4) end with one easy question: do they want to start the 30 days? "
+    "Do not state the amount in this first reply. If they ask how much or what the KPI is, use the knowledge base "
+    "figures and conditions exactly as written (the amount is 'up to', never guaranteed). If they say yes, send the "
+    "registration link and append [DEAL_AGREED] on its own line. If they insist on payment before any results, "
+    "follow step 2 of that ladder and its hand-over rule. Never claim the budget is already approved and never "
+    "name who approves it."
+)
+_MEDIA_PILOT_GUIDANCE = (
+    "This contact sells media / promotion packages and may have had our older reply that we only pay on trading "
+    "performance. If the 30-day marketing-fee pilot (MEDIA rule below) is not in the history yet, offer it once now; "
+    "if it is, do not repeat it. If they say yes, send the registration link and append [DEAL_AGREED] on its own "
+    "line. Never negotiate per-post or AMA prices."
 )
 
 
@@ -888,7 +920,7 @@ async def apply_kol_step_tags(account_id: int, user_id: int, text: str) -> tuple
         result["advanced"] = "declined" if res.get("changed") else None
         return clean, result
     cur = await db.get_kol_step(account_id, user_id)
-    if "DEAL_AGREED" in tags and cur == "prospect":
+    if "DEAL_AGREED" in tags and cur in ("prospect", "media"):  # media: took the marketing-fee pilot
         res = await db.set_kol_step(account_id, user_id, "deal_agreed", actor="ai", reason="AI tag [DEAL_AGREED]")
         if res.get("changed"):
             result["advanced"] = "deal_agreed"

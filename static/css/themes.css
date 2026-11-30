@@ -424,6 +424,11 @@
 .set-row .toggle { flex: none; }
 .set-row:first-of-type .info-i::after, .set-head + .set-row .info-i::after { bottom: auto; top: calc(100% + 8px); }
 .info-i::after { left: 0; transform: none; }
+/* 5-step bar in the chat modal: every step's tip opens right under the bar, as wide as the bar,
+   so it never runs off a phone screen (the icon is static, the bar is the anchor) */
+.aifu-stepbar { position: relative; }
+.aifu-stepbar .info-i { position: static; width: 13px; height: 13px; font-size: 9px; }
+.aifu-stepbar .info-i::after { left: 0; right: 0; top: calc(100% + 4px); bottom: auto; width: auto; transform: none; }
 
 /* ── AI fallback chips ── */
 .fb-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; font-size: 12.5px; }
